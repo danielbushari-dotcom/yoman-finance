@@ -117,6 +117,8 @@ svg text{font-family:inherit}
 .cloudpill{font-size:11px;border-radius:999px;padding:3px 9px;margin-inline-start:8px;vertical-align:middle}
 .cloudpill.on{background:rgba(34,197,94,.15);color:var(--green);border:1px solid rgba(34,197,94,.3)}
 .cloudpill.off{background:var(--card2);color:var(--muted);border:1px solid var(--line)}
+.toast{position:fixed;inset-block-end:90px;inset-inline:0;margin-inline:auto;width:max-content;max-width:82%;background:var(--card2);border:1px solid var(--line);color:var(--text);padding:10px 18px;border-radius:999px;font-size:14px;font-weight:600;z-index:200;opacity:0;transition:opacity .25s;pointer-events:none;box-shadow:0 8px 24px rgba(0,0,0,.4)}
+.toast.show{opacity:1}
 </style>
 </head>
 <body>
@@ -129,6 +131,7 @@ svg text{font-family:inherit}
         <button onclick="exportData()">⬇️ גיבוי לקובץ</button>
         <button onclick="document.getElementById('importFile').click()">⬆️ שחזור מקובץ</button>
         <button onclick="manageRecurring()">🔁 קבועות (הכנסות/הוצאות)</button>
+        <button id="menuSync" style="display:none" onclick="syncNow()">🔄 סנכרן עכשיו</button>
         <button id="menuLogout" style="display:none" onclick="doLogout()">🚪 התנתקות</button>
         <button onclick="wipe()">🗑️ מחיקת כל הנתונים</button>
       </div>
@@ -147,6 +150,7 @@ svg text{font-family:inherit}
 </div>
 
 <button class="fab" onclick="openForm()">＋ תנועה חדשה</button>
+<div class="toast" id="toast"></div>
 
 <div class="modal-bg" id="modal">
   <div class="modal">
@@ -680,21 +684,36 @@ async function doLogout(){
   updateCloudPill(); showAuth(true);
 }
 async function syncPull(){
-  if(!sb||!session||!cryptoKey) return;
+  if(!sb||!session||!cryptoKey) return false;
   try{
     const {data,error}=await sb.from('app_data').select('data,updated_at').eq('user_id',session.user.id).maybeSingle();
-    if(error) return;
+    if(error) return false;
     if(data&&data.data){
       let obj;
       try{ obj=await decryptObj(data.data); }
-      catch(e){ alert('פענוח הנתונים נכשל — ייתכן שהסיסמה שונתה. התחבר עם הסיסמה המקורית.'); return; }
+      catch(e){ alert('פענוח הנתונים נכשל — ייתכן שהסיסמה שונתה. התחבר עם הסיסמה המקורית.'); return false; }
       const remoteTs=obj._ts||new Date(data.updated_at).getTime();
-      if(remoteTs>=(state._ts||0)){
+      if(remoteTs>(state._ts||0)){
         state={tx:obj.tx||[], rec:obj.rec||[], _ts:remoteTs};
         localStorage.setItem(STORE,JSON.stringify(state));
-      }else{ syncPush(); }
+        return true;
+      }else if(remoteTs<(state._ts||0)){ syncPush(); }
     }else{ syncPush(); }
   }catch(e){}
+  return false;
+}
+async function syncNow(){
+  toggleMenu(false);
+  if(!session||!cryptoKey){ toast('לא מחובר לענן'); return; }
+  toast('מסנכרן…');
+  const changed=await syncPull();   // pulls remote if newer, or pushes local if newer
+  render(); updateCloudPill();
+  toast(changed?'עודכן מהענן ✓':'סונכרן ✓');
+}
+function toast(msg){
+  const t=document.getElementById('toast'); if(!t) return;
+  t.textContent=msg; t.classList.add('show');
+  clearTimeout(t._t); t._t=setTimeout(()=>t.classList.remove('show'),1800);
 }
 function schedulePush(){ if(!sb||!session||!cryptoKey) return; clearTimeout(pushTimer); pushTimer=setTimeout(syncPush,800); }
 async function syncPush(){
@@ -717,6 +736,7 @@ function updateCloudPill(){
 async function bootApp(){
   if(cloudOn && sb){
     document.getElementById('menuLogout').style.display='block';
+    document.getElementById('menuSync').style.display='block';
     try{
       const {data:{session:s}}=await sb.auth.getSession();
       session=s;
@@ -727,7 +747,10 @@ async function bootApp(){
         else { showAuth(true); }   // need password to rebuild encryption key
       } else { showAuth(true); }
     }catch(e){ showAuth(true); }
-    document.addEventListener('visibilitychange',()=>{ if(!document.hidden && session && cryptoKey) syncPull().then(render); });
+    const pull=()=>{ if(session && cryptoKey) syncPull().then(ch=>{ if(ch){ render(); toast('עודכן מהענן ✓'); } }); };
+    document.addEventListener('visibilitychange',()=>{ if(!document.hidden) pull(); });
+    window.addEventListener('focus', pull);
+    setInterval(()=>{ if(!document.hidden) pull(); }, 10000);
   }
   render(); updateCloudPill();
 }
