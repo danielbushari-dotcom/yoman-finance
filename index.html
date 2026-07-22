@@ -683,24 +683,28 @@ async function doLogout(){
   session=null; cryptoKey=null; localStorage.removeItem(KEYCACHE);
   updateCloudPill(); showAuth(true);
 }
+function _mergeArr(a,b){ const m=new Map(); (a||[]).forEach(x=>m.set(x.id,x)); (b||[]).forEach(x=>{ if(!m.has(x.id)) m.set(x.id,x); }); return [...m.values()]; }
+function _sig(s){ return (s.tx||[]).map(x=>x.id).sort().join(',')+'|'+(s.rec||[]).map(x=>x.id).sort().join(','); }
 async function syncPull(){
   if(!sb||!session||!cryptoKey) return false;
   try{
     const {data,error}=await sb.from('app_data').select('data,updated_at').eq('user_id',session.user.id).maybeSingle();
     if(error) return false;
+    let remote={tx:[],rec:[]};
     if(data&&data.data){
-      let obj;
-      try{ obj=await decryptObj(data.data); }
+      try{ remote=await decryptObj(data.data); }
       catch(e){ alert('פענוח הנתונים נכשל — ייתכן שהסיסמה שונתה. התחבר עם הסיסמה המקורית.'); return false; }
-      const remoteTs=obj._ts||new Date(data.updated_at).getTime();
-      if(remoteTs>(state._ts||0)){
-        state={tx:obj.tx||[], rec:obj.rec||[], _ts:remoteTs};
-        localStorage.setItem(STORE,JSON.stringify(state));
-        return true;
-      }else if(remoteTs<(state._ts||0)){ syncPush(); }
-    }else{ syncPush(); }
-  }catch(e){}
-  return false;
+    }
+    const beforeLocal=_sig(state), beforeRemote=_sig(remote);
+    const mtx=_mergeArr(state.tx, remote.tx), mrec=_mergeArr(state.rec, remote.rec);
+    state.tx=mtx; state.rec=mrec;
+    const after=_sig(state);
+    const localGained = after!==beforeLocal;      // remote had items we lacked
+    const remoteMissing = after!==beforeRemote;    // we have items remote lacks
+    if(localGained||remoteMissing){ state._ts=Date.now(); localStorage.setItem(STORE,JSON.stringify(state)); }
+    if(remoteMissing) syncPush();
+    return localGained;
+  }catch(e){ return false; }
 }
 async function syncNow(){
   toggleMenu(false);
@@ -754,7 +758,8 @@ async function bootApp(){
   }
   render(); updateCloudPill();
 }
-if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js').catch(()=>{});}
+console.log('יומן פיננסי — גרסה 3 (merge-sync)');
+if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js').then(r=>{try{r.update();}catch(e){}}).catch(()=>{});}
 bootApp();
 </script>
 </body>
