@@ -1,4 +1,4 @@
-const CACHE = 'finjournal-v4';
+const CACHE = 'finjournal-v6';
 const ASSETS = ['./', './index.html', './manifest.webmanifest', './icon.svg',
   './icon-192.png', './icon-512.png', './icon-180.png', './icon-32.png'];
 
