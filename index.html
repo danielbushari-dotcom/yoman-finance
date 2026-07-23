@@ -252,8 +252,8 @@ let state = load();
 let ui = { month: ymNow(), view:'overview', txType:'income', editId:null };
 
 function load(){
-  try{const d=JSON.parse(localStorage.getItem(STORE));if(d&&d.tx)return d;}catch(e){}
-  return {tx:[], rec:[]};
+  try{const d=JSON.parse(localStorage.getItem(STORE));if(d&&d.tx){ if(!d.del)d.del={}; return d; }}catch(e){}
+  return {tx:[], rec:[], del:{}};
 }
 function save(){ state._ts=Date.now(); localStorage.setItem(STORE, JSON.stringify(state)); schedulePush(); }
 
@@ -505,8 +505,8 @@ function saveTx(){
   }
   save(); closeForm(); render();
 }
-function delTx(id){ if(!confirm('למחוק תנועה זו?'))return; state.tx=state.tx.filter(t=>t.id!==id); save(); render(); }
-function delRec(id){ if(!confirm('למחוק את התנועה הקבועה? (תיעלם מכל החודשים)'))return; state.rec=state.rec.filter(r=>r.id!==id); save(); render(); }
+function delTx(id){ if(!confirm('למחוק תנועה זו?'))return; state.del=state.del||{}; state.del[id]=Date.now(); state.tx=state.tx.filter(t=>t.id!==id); save(); render(); }
+function delRec(id){ if(!confirm('למחוק את התנועה הקבועה? (תיעלם מכל החודשים)'))return; state.del=state.del||{}; state.del[id]=Date.now(); state.rec=state.rec.filter(r=>r.id!==id); save(); render(); }
 
 let rUi={type:'expense', editId:null};
 function manageRecurring(){
@@ -606,7 +606,7 @@ function importData(e){
   r.onload=()=>{try{const d=JSON.parse(r.result);if(d.tx&&d.rec){state=d;save();render();alert('הנתונים שוחזרו בהצלחה');}else alert('קובץ לא תקין');}catch(err){alert('שגיאה בקריאת הקובץ');}};
   r.readAsText(f);e.target.value='';toggleMenu(false);
 }
-function wipe(){toggleMenu(false);if(confirm('למחוק את כל הנתונים לצמיתות?')){state={tx:[],rec:[]};save();render();}}
+function wipe(){toggleMenu(false);if(confirm('למחוק את כל הנתונים לצמיתות?')){state={tx:[],rec:[],del:{}};save();render();}}
 
 function uid(){return Date.now().toString(36)+Math.random().toString(36).slice(2,7);}
 function toggleMenu(force){document.getElementById('menu').classList.toggle('open',force);}
@@ -684,23 +684,26 @@ async function doLogout(){
   updateCloudPill(); showAuth(true);
 }
 function _mergeArr(a,b){ const m=new Map(); (a||[]).forEach(x=>m.set(x.id,x)); (b||[]).forEach(x=>{ if(!m.has(x.id)) m.set(x.id,x); }); return [...m.values()]; }
-function _sig(s){ return (s.tx||[]).map(x=>x.id).sort().join(',')+'|'+(s.rec||[]).map(x=>x.id).sort().join(','); }
+function _sig(s){ return (s.tx||[]).map(x=>x.id).sort().join(',')+'|'+(s.rec||[]).map(x=>x.id).sort().join(',')+'|'+Object.keys(s.del||{}).sort().join(','); }
 async function syncPull(){
   if(!sb||!session||!cryptoKey) return false;
   try{
     const {data,error}=await sb.from('app_data').select('data,updated_at').eq('user_id',session.user.id).maybeSingle();
     if(error) return false;
-    let remote={tx:[],rec:[]};
+    let remote={tx:[],rec:[],del:{}};
     if(data&&data.data){
       try{ remote=await decryptObj(data.data); }
       catch(e){ alert('פענוח הנתונים נכשל — ייתכן שהסיסמה שונתה. התחבר עם הסיסמה המקורית.'); return false; }
     }
+    remote.del=remote.del||{}; state.del=state.del||{};
     const beforeLocal=_sig(state), beforeRemote=_sig(remote);
-    const mtx=_mergeArr(state.tx, remote.tx), mrec=_mergeArr(state.rec, remote.rec);
-    state.tx=mtx; state.rec=mrec;
+    const del={...remote.del, ...state.del};                          // union of tombstones
+    const mtx=_mergeArr(state.tx, remote.tx).filter(x=>!del[x.id]);    // union, minus deleted
+    const mrec=_mergeArr(state.rec, remote.rec).filter(x=>!del[x.id]);
+    state.tx=mtx; state.rec=mrec; state.del=del;
     const after=_sig(state);
-    const localGained = after!==beforeLocal;      // remote had items we lacked
-    const remoteMissing = after!==beforeRemote;    // we have items remote lacks
+    const localGained = after!==beforeLocal;      // something changed for us (added or removed)
+    const remoteMissing = after!==beforeRemote;    // remote differs from merged result
     if(localGained||remoteMissing){ state._ts=Date.now(); localStorage.setItem(STORE,JSON.stringify(state)); }
     if(remoteMissing) syncPush();
     return localGained;
@@ -723,7 +726,7 @@ function schedulePush(){ if(!sb||!session||!cryptoKey) return; clearTimeout(push
 async function syncPush(){
   if(!sb||!session||!cryptoKey) return;
   try{
-    const payload=await encryptObj({tx:state.tx, rec:state.rec, _ts:state._ts||Date.now()});
+    const payload=await encryptObj({tx:state.tx, rec:state.rec, del:state.del||{}, _ts:state._ts||Date.now()});
     await sb.from('app_data').upsert({
       user_id:session.user.id,
       data:payload,
@@ -758,7 +761,7 @@ async function bootApp(){
   }
   render(); updateCloudPill();
 }
-console.log('יומן פיננסי — גרסה 3 (merge-sync)');
+console.log('יומן פיננסי — גרסה 4 (מחיקות מסתנכרנות)');
 if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js').then(r=>{try{r.update();}catch(e){}}).catch(()=>{});}
 bootApp();
 </script>
