@@ -237,7 +237,7 @@ const BIZ = [
   {id:'solar_home',name:'סולארי ביתי', emoji:'🏠', color:'#f59e0b', vat:false},
   {id:'solar_biz', name:'סולארי מסחרי',emoji:'🏭', color:'#f97316', vat:false},
   {id:'sheep',     name:'כבשים',       emoji:'🐑', color:'#10b981', vat:false},
-  {id:'store_akko',name:'חנות עכו ביזנס סנטר', emoji:'🏪', color:'#ec4899', vat:true},
+  {id:'store_akko',name:'חנות עכו ביזנס סנטר', emoji:'🏪', color:'#ec4899', vat:true, isolated:true},
   {id:'personal',  name:'אישי',        emoji:'👤', color:'#a78bfa', vat:false},
 ];
 const CATS = {
@@ -297,7 +297,8 @@ function entriesYTD(ym){
 function agg(entries, bizId){
   let inc=0,exp=0,incNet=0,expNet=0,outVat=0,inVat=0;
   entries.forEach(t=>{
-    if(bizId && t.businessId!==bizId) return;
+    if(bizId){ if(t.businessId!==bizId) return; }
+    else { const bb=bizById(t.businessId); if(bb&&bb.isolated) return; }  // null = מאוחד, בלי עסקים מבודדים
     if(t.type==='income'){inc+=t.amount;incNet+=netOf(t);outVat+=vatOf(t);}
     else{exp+=t.amount;expNet+=netOf(t);inVat+=vatOf(t);}
   });
@@ -341,15 +342,15 @@ function overviewHTML(){
     ${kpi('רווח מצטבר', ils(ytd.profit), ytd.profit>=0?'pos':'neg')}
     ${kpi('יתרה כוללת', ils(agg(entriesUpTo(ui.month),null).cash), '')}
   </div>`;
-  const incData=BIZ.map(b=>({label:b.name,color:b.color,value:agg(ent,b.id).incNet}));
-  const expData=BIZ.map(b=>({label:b.name,color:b.color,value:agg(ent,b.id).expNet}));
+  const incData=BIZ.filter(b=>!b.isolated).map(b=>({label:b.name,color:b.color,value:agg(ent,b.id).incNet}));
+  const expData=BIZ.filter(b=>!b.isolated).map(b=>({label:b.name,color:b.color,value:agg(ent,b.id).expNet}));
   const pies=`<div class="section-title">התפלגות לפי עסק — ${monthLabel(ui.month)}</div>
     <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(220px,1fr))">
       <div class="card"><div style="text-align:center;color:var(--muted);font-size:13px;margin-bottom:8px">הכנסות</div>${pieChart(incData)}</div>
       <div class="card"><div style="text-align:center;color:var(--muted);font-size:13px;margin-bottom:8px">הוצאות</div>${pieChart(expData)}</div>
     </div>`;
   let biz=`<div class="section-title">מצב לפי עסק</div><div class="grid bizgrid">`;
-  BIZ.forEach(b=>{
+  BIZ.filter(b=>!b.isolated).forEach(b=>{
     const ba=agg(ent,b.id);
     const bal=agg(entriesUpTo(ui.month),b.id).cash;
     biz+=`<div class="card bizcard" onclick="go('${b.id}')">
@@ -373,7 +374,9 @@ function bizHTML(id){
   const b=bizById(id);
   const ent=entriesForMonth(ui.month).filter(t=>t.businessId===id);
   const a=agg(ent,id);
-  const bal=agg(entriesUpTo(ui.month),id).cash;
+  const cumE=entriesUpTo(ui.month);
+  const cum=agg(cumE,id);
+  const bal=cum.cash;
   const ytd=agg(entriesYTD(ui.month),id);
   const yr=ui.month.slice(0,4);
   let head=`<div class="grid kpis">
@@ -381,6 +384,13 @@ function bizHTML(id){
     ${kpi('הוצאות החודש', ils(a.expNet),'neg')}
     ${kpi('רווח החודש', ils(a.profit), a.profit>=0?'pos':'neg')}
     ${kpi('יתרה מצטברת', ils(bal), bal>=0?'pos':'neg')}
+  </div>
+  <div class="section-title">סיכום כולל (מאז ההתחלה)</div>
+  <div class="grid kpis">
+    ${kpi('סה"כ נכנס', ils(cum.incNet),'pos')}
+    ${kpi('סה"כ הושקע', ils(cum.expNet),'neg')}
+    ${kpi('רווח כולל', ils(cum.profit), cum.profit>=0?'pos':'neg')}
+    ${b.vat?kpi('מע"מ נטו מצטבר', ils(cum.outVat-cum.inVat), (cum.outVat-cum.inVat)<0?'pos':''):''}
   </div>
   <div class="section-title">מתחילת ${yr}</div>
   <div class="grid kpis">
@@ -423,7 +433,7 @@ function vatBiMonthly(ym, bizId){
   const startM = m%2===1 ? m : m-1;
   const p1=y+'-'+String(startM).padStart(2,'0');
   const p2=y+'-'+String(startM+1).padStart(2,'0');
-  const ids = bizId ? [bizId] : BIZ.filter(b=>b.vat).map(b=>b.id);
+  const ids = bizId ? [bizId] : BIZ.filter(b=>b.vat && !b.isolated).map(b=>b.id);
   let out=0,inp=0;
   [p1,p2].forEach(mm=>{ ids.forEach(bid=>{ const a=agg(entriesForMonth(mm),bid); out+=a.outVat; inp+=a.inVat; }); });
   return {label:'תקופת '+HEB_MONTHS[startM-1]+'–'+HEB_MONTHS[startM],
@@ -450,7 +460,7 @@ function groupedBars(bizId){
     <div class="legend"><span><i style="background:#22c55e"></i>הכנסות</span><span><i style="background:#f43f5e"></i>הוצאות</span></div>`;
 }
 function profitByBiz(ent){
-  const data=BIZ.map(b=>({b,p:agg(ent,b.id).profit}));
+  const data=BIZ.filter(b=>!b.isolated).map(b=>({b,p:agg(ent,b.id).profit}));
   const max=Math.max(1,...data.map(d=>Math.abs(d.p)));
   return data.map(d=>{
     const w=Math.abs(d.p)/max*100;
@@ -826,7 +836,7 @@ async function bootApp(){
   }
   render(); updateCloudPill();
 }
-console.log('יומן פיננסי — גרסה 6 (מע"מ לחנות עכו)');
+console.log('יומן פיננסי — גרסה 7 (חנות עכו מבודדת)');
 if('serviceWorker' in navigator){navigator.serviceWorker.register('sw.js').then(r=>{try{r.update();}catch(e){}}).catch(()=>{});}
 bootApp();
 </script>
